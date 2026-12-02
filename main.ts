@@ -718,16 +718,32 @@ const MAX_PROBES = Number(process.env.NG_PROBES ?? 4000);
 const MAX_PATTERNS = Number(process.env.NG_PATTERNS ?? 200);
 const results = new Map();
 let left = WORK;
+// Budget by tier, not by area: the 60x70 puzzles cost far more per cell and
+// yield far less (the area share handed them was wasted, pushing the run past
+// the wall). The 15-25 and 20-30 tiers solve in a fraction of their share, so
+// the money they leave over is what pays for the 40-50 tier.
+const area = (p) => p.width * p.height;
+const tierOf = (p) => (area(p) <= 25 * 30 ? 0 : area(p) <= 50 * 50 ? 1 : 2);
 for (let k = 0; k < items.length; k++) {
   const it = items[k];
-  const rest = items.slice(k).reduce((a, b) => a + b.p.width * b.p.height, 0);
-  const share = Math.max(1, Math.floor(left * (it.p.width * it.p.height) / rest));
+  const tier = tierOf(it.p);
+  // what is still to come, in the same tier
+  const restSame = items.slice(k).filter((x) => tierOf(x.p) === tier)
+    .reduce((a, b) => a + area(b.p), 0);
+  const restAll = items.slice(k).reduce((a, b) => a + area(b.p), 0);
+  let share = Math.max(1, Math.floor(left * (area(it.p) / restAll)));
+  // a big puzzle gets a capped share: past the cap the extra work buys nothing
+  if (tier === 2) share = Math.min(share, Math.floor(WORK * 0.10));
+  else if (tier === 1) share = Math.min(share, Math.floor(WORK * 0.22));
+  // but never starve the tier: a tier-1 puzzle still gets what its own tier needs
+  const tierNeed = Math.floor(left * (area(it.p) / Math.max(1, restSame)));
+  if (tier === 1 && tierNeed > share && left > WORK * 0.25) share = tierNeed;
   const s = new Solver(it.p);
   s.limit = share;
   const ok = s.solve(MAX_PROBES, MAX_PATTERNS) && verify(it.p, s.grid);
   left -= Math.min(share, s.work);
   results.set(it.id, { s, ok });
-  if (DEBUG) console.error(`${it.id} ${it.p.width}x${it.p.height} ok=${ok} work=${s.work} share=${share} probes=${s.probes} learns=${s.learns} nodes=${s.nodes} unk=${s.nUnk}`);
+  if (DEBUG) console.error(`${it.id} ${it.p.width}x${it.p.height} tier=${tier} ok=${ok} work=${s.work} share=${share} left=${left}`);
 }
 
 for (const it of items) {
